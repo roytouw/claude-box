@@ -16,9 +16,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Sends one request to the launcher's bridge; the reply is readable on fd 3.
+# The launcher serves one request at a time and briefly stops listening after each, so retry:
+# Claude Code asks for TARGETS and then the image back to back, and the second hit that gap.
 bridge() {
   [[ -n "${CLAUDE_BOX_OPEN_PORT:-}" ]] || return 1
-  exec 3<>"/dev/tcp/host.docker.internal/${CLAUDE_BOX_OPEN_PORT}" 2>/dev/null || return 1
+  local i
+  for i in {1..40}; do
+    { exec 3<>"/dev/tcp/host.docker.internal/${CLAUDE_BOX_OPEN_PORT}"; } 2>/dev/null && break
+    [[ $i -eq 40 ]] && return 1
+    sleep 0.05
+  done
   printf '%s\n%s\n' "${CLAUDE_BOX_OPEN_TOKEN:-}" "$1" >&3
 }
 
