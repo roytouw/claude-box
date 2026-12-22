@@ -268,7 +268,7 @@ if [[ -f "$cfg/Dockerfile" ]]; then
   image="claude-box-project-$(echo "$ws" | tr '[:upper:]' '[:lower:]')"
   echo "[claude-box] building project image $image" >&2
   old="$(image_id "$image")"
-  docker build -q -t "$image" "$cfg" >/dev/null
+  build_image -t "$image" "$cfg"
   replaced=("$image" "$old" "${replaced[@]+"${replaced[@]}"}")
 fi
 # Google Cloud CLI: a layer on top of the workspace's image (cached after the first build).
@@ -278,7 +278,7 @@ if [[ "$gcloud" == "on" ]]; then
   docker image inspect "$gcloud_image" >/dev/null 2>&1 \
     || echo "[claude-box] adding the Google Cloud CLI to the image (a few minutes, once)" >&2
   old="$(image_id "$gcloud_image")"
-  docker build -q --build-arg "BASE=$image" -t "$gcloud_image" "$BOX_DIR/image/gcloud" >/dev/null
+  build_image --build-arg "BASE=$image" -t "$gcloud_image" "$BOX_DIR/image/gcloud"
   replaced=("$gcloud_image" "$old" "${replaced[@]+"${replaced[@]}"}")
   image="$gcloud_image"
   # Its login, ADC and kubeconfig live in a volume of this workspace, not in the profile's home.

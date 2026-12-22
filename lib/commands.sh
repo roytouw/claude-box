@@ -35,6 +35,32 @@ drop_replaced() {
   [[ -n "$2" && "$2" != "$(image_id "$1")" ]] && docker image rm "$2" >/dev/null 2>&1
   return 0
 }
+# docker build "$@", without minutes of silence or a flood of output: on a terminal one status line
+# (the step it is on and that step's latest output) that is cleared when done, elsewhere one line
+# per step. The full log only when the build fails.
+build_image() {
+  local log rc=0 tty=0 cols=80
+  log="$(mktemp "${TMPDIR:-/tmp}/claude-box-build.XXXXXX")"
+  if [[ -t 2 ]]; then tty=1; cols="$(tput cols 2>/dev/null || echo 80)"; fi
+  docker build --progress=plain "$@" 2>&1 | tee "$log" | awk -v tty="$tty" -v w="$((cols - 1))" '
+    function show(  s) {
+      s = "  " step
+      if (out != "") { if (length(s) > w / 2) s = substr(s, 1, w / 2 - 1) "…"; s = s "  |  " out }
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "", s); gsub(/[\r\t]/, " ", s)
+      printf "\r\033[K%s", substr(s, 1, w); fflush()
+    }
+    /^#[0-9]+ \[/ {
+      step = $0; sub(/^#[0-9]+ /, "", step); out = ""
+      if (tty) show(); else { print "[claude-box]   " step; fflush() }
+      next
+    }
+    tty && /^#[0-9]+ [0-9]+\.[0-9]+ / { out = $0; sub(/^#[0-9]+ [0-9.]+ /, "", out); show() }
+    END { if (tty) { printf "\r\033[K"; fflush() } }
+  ' >&2 || rc=$?
+  [[ $rc -eq 0 ]] || cat "$log" >&2
+  rm -f "$log"
+  return "$rc"
+}
 # "<volume> <size>" per claude-box volume. Docker measures every volume for this: a few seconds.
 volume_sizes() { docker system df -v 2>/dev/null | awk '$1 ~ /^claude-box-/ && NF == 3 { print $1, $3 }'; }
 size_gb() {   # Docker's "13.76GB" / "331.3MB" / "0B" -> whole GB
@@ -227,7 +253,7 @@ doctor_workspace() {
   if [[ -f "$cfg/mcp.json" ]]; then jq -e . "$cfg/mcp.json" >/dev/null 2>&1 && ok "mcp.json valid" || bad "mcp.json isn't valid JSON"; fi
   if [[ -f "$cfg/Dockerfile" ]]; then
     local img old; img="claude-box-project-$(echo "$ws" | tr '[:upper:]' '[:lower:]')"; old="$(image_id "$img")"
-    if docker build -q -t "$img" "$cfg" >/dev/null 2>&1; then ok "project image builds"; drop_replaced "$img" "$old"
+    if build_image -t "$img" "$cfg"; then ok "project image builds"; drop_replaced "$img" "$old"
     else bad "project image doesn't build"; hint "docker build $cfg"; fi
   fi
 }
